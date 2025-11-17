@@ -1,0 +1,1101 @@
+import React, { useState, useEffect, createContext, useContext } from 'react';
+import { ShoppingCart, TrendingUp, Users, DollarSign, Package, Link2, Eye, CheckCircle, XCircle, Menu, Bell, Wallet, BarChart3, Settings, LogOut, Plus, Search, Download, ArrowUpRight, Loader } from 'lucide-react';
+
+// API Configuration
+const API_URL = 'http://localhost:5000/api';
+
+const api = {
+  request: async (endpoint, options = {}) => {
+    const token = localStorage.getItem('token');
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...options.headers,
+    };
+
+    try {
+      const response = await fetch(`${API_URL}${endpoint}`, {
+        ...options,
+        headers,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Request failed');
+      }
+
+      return data;
+    } catch (error) {
+      console.error('API Error:', error);
+      throw error;
+    }
+  },
+
+  auth: {
+    login: (credentials) => api.request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(credentials),
+    }),
+    register: (userData) => api.request('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(userData),
+    }),
+    getMe: () => api.request('/auth/me'),
+  },
+
+  products: {
+    getAll: (params = {}) => {
+      const query = new URLSearchParams(params).toString();
+      return api.request(`/products${query ? `?${query}` : ''}`);
+    },
+    getById: (id) => api.request(`/products/${id}`),
+    create: (data) => api.request('/products', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+    update: (id, data) => api.request(`/products/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  },
+
+  orders: {
+    create: (data) => api.request('/orders', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+    processPayment: (data) => api.request('/orders/payment', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+    getAll: () => api.request('/orders'),
+  },
+
+  affiliate: {
+    getStats: () => api.request('/affiliate/stats'),
+    generateLink: (productId) => api.request(`/affiliate/link/${productId}`),
+    trackClick: (data) => api.request('/affiliate/track', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  },
+};
+
+// Auth Context
+const AuthContext = createContext();
+
+const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error('useAuth must be used within AuthProvider');
+  return context;
+};
+
+const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      api.auth.getMe()
+        .then(data => setUser(data.user))
+        .catch(() => logout())
+        .finally(() => setLoading(false));
+    } else {
+      setLoading(false);
+    }
+  }, []);
+
+  const login = async (credentials) => {
+    try {
+      const data = await api.auth.login(credentials);
+      localStorage.setItem('token', data.token);
+      setUser(data.user);
+      return { success: true };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  };
+
+  const register = async (userData) => {
+    try {
+      const data = await api.auth.register(userData);
+      localStorage.setItem('token', data.token);
+      setUser(data.user);
+      return { success: true };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
+  };
+
+  const logout = () => {
+    localStorage.removeItem('token');
+    setUser(null);
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, register, logout, isAuthenticated: !!user }}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+// Main App Component
+const AfriLinkMarketplace = () => {
+  const [view, setView] = useState('landing');
+  const [notification, setNotification] = useState(null);
+
+  const showNotification = (message, type = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  return (
+    <AuthProvider>
+      <div className="min-h-screen bg-slate-900">
+        {notification && (
+          <div className={`fixed top-4 right-4 z-50 px-6 py-3 rounded-lg shadow-lg flex items-center space-x-2 ${
+            notification.type === 'success' ? 'bg-green-500' : 'bg-red-500'
+          } text-white animate-slide-in`}>
+            {notification.type === 'success' ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
+            <span>{notification.message}</span>
+          </div>
+        )}
+        <AppContent view={view} setView={setView} showNotification={showNotification} />
+      </div>
+    </AuthProvider>
+  );
+};
+
+const AppContent = ({ view, setView, showNotification }) => {
+  const { user, loading, isAuthenticated } = useAuth();
+
+  useEffect(() => {
+    if (!loading) {
+      if (isAuthenticated && view === 'landing') {
+        setView(user.role === 'CONSUMER' ? 'marketplace' : 'dashboard');
+      } else if (!isAuthenticated && (view === 'dashboard' || view === 'marketplace')) {
+        setView('landing');
+      }
+    }
+  }, [isAuthenticated, loading, user, view]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader className="w-12 h-12 text-amber-500 animate-spin" />
+      </div>
+    );
+  }
+
+  if (view === 'landing') {
+    return <LandingPage setView={setView} />;
+  }
+
+  if (view === 'login') {
+    return <LoginPage setView={setView} showNotification={showNotification} />;
+  }
+
+  if (view === 'register') {
+    return <RegisterPage setView={setView} showNotification={showNotification} />;
+  }
+
+  if (view === 'dashboard') {
+    return <Dashboard setView={setView} showNotification={showNotification} />;
+  }
+
+  if (view === 'marketplace') {
+    return <Marketplace setView={setView} showNotification={showNotification} />;
+  }
+
+  return null;
+};
+
+// Landing Page
+const LandingPage = ({ setView }) => {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+      <nav className="border-b border-white/10 bg-black/20 backdrop-blur-lg">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center space-x-3">
+              <div className="w-10 h-10 bg-gradient-to-br from-amber-500 to-orange-600 rounded-lg flex items-center justify-center">
+                <ShoppingCart className="w-6 h-6 text-white" />
+              </div>
+              <span className="text-2xl font-bold text-white">AfriLink</span>
+            </div>
+            <div className="flex items-center space-x-4">
+              <button
+                onClick={() => setView('login')}
+                className="px-6 py-2 bg-white/10 text-white rounded-lg font-semibold hover:bg-white/20 transition-all"
+              >
+                Sign In
+              </button>
+              <button
+                onClick={() => setView('register')}
+                className="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all"
+              >
+                Get Started
+              </button>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
+        <div className="text-center">
+          <h1 className="text-5xl md:text-7xl font-bold text-white mb-6">
+            Africa's Premier
+            <span className="block bg-gradient-to-r from-amber-400 to-orange-500 bg-clip-text text-transparent">
+              Affiliate Marketplace
+            </span>
+          </h1>
+          <p className="text-xl text-gray-300 mb-12 max-w-2xl mx-auto">
+            Connect vendors, affiliates, and consumers. Automated payment splits with M-Pesa, Airtel Money & TigoPesa.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-4 justify-center">
+            <button
+              onClick={() => setView('register')}
+              className="px-8 py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-xl font-semibold hover:shadow-2xl transition-all flex items-center justify-center space-x-2"
+            >
+              <Package className="w-5 h-5" />
+              <span>Start Selling</span>
+            </button>
+            <button
+              onClick={() => setView('register')}
+              className="px-8 py-4 bg-white/10 backdrop-blur-sm text-white rounded-xl font-semibold hover:bg-white/20 transition-all flex items-center justify-center space-x-2 border border-white/20"
+            >
+              <TrendingUp className="w-5 h-5" />
+              <span>Become Affiliate</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-24">
+          {[
+            { icon: DollarSign, title: 'Automated Splits', desc: 'Instant payment distribution to vendors, affiliates & platform' },
+            { icon: Link2, title: 'Smart Tracking', desc: 'Track clicks, conversions and commissions in real-time' },
+            { icon: Wallet, title: 'Mobile Money', desc: 'Integrated M-Pesa, Airtel Money & TigoPesa payments' },
+          ].map((feature, i) => (
+            <div key={i} className="bg-white/5 backdrop-blur-lg rounded-2xl p-8 border border-white/10 hover:bg-white/10 transition-all">
+              <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mb-4">
+                <feature.icon className="w-6 h-6 text-white" />
+              </div>
+              <h3 className="text-xl font-bold text-white mb-2">{feature.title}</h3>
+              <p className="text-gray-400">{feature.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Login Page
+const LoginPage = ({ setView, showNotification }) => {
+  const { login } = useAuth();
+  const [formData, setFormData] = useState({ email: '', password: '' });
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    const result = await login(formData);
+    setLoading(false);
+    
+    if (result.success) {
+      showNotification('Login successful!');
+    } else {
+      showNotification(result.message, 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4">
+      <div className="max-w-md w-full">
+        <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
+          <div className="text-center mb-8">
+            <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mx-auto mb-4">
+              <ShoppingCart className="w-8 h-8 text-white" />
+            </div>
+            <h2 className="text-3xl font-bold text-white">Welcome Back</h2>
+            <p className="text-gray-400 mt-2">Sign in to your AfriLink account</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <input
+              type="email"
+              placeholder="Email address"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <input
+              type="password"
+              placeholder="Password"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center"
+            >
+              {loading ? <Loader className="w-5 h-5 animate-spin" /> : 'Sign In'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('landing')}
+              className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all"
+            >
+              Back to Home
+            </button>
+
+            <p className="text-center text-gray-400 text-sm">
+              Don't have an account?{' '}
+              <button
+                type="button"
+                onClick={() => setView('register')}
+                className="text-amber-400 hover:text-amber-300"
+              >
+                Register here
+              </button>
+            </p>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Register Page
+const RegisterPage = ({ setView, showNotification }) => {
+  const { register } = useAuth();
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    password: '',
+    role: 'CONSUMER'
+  });
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    const result = await register(formData);
+    setLoading(false);
+    
+    if (result.success) {
+      showNotification('Registration successful!');
+    } else {
+      showNotification(result.message, 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4 py-8">
+      <div className="max-w-md w-full">
+        <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
+          <div className="text-center mb-8">
+            <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mx-auto mb-4">
+              <ShoppingCart className="w-8 h-8 text-white" />
+            </div>
+            <h2 className="text-3xl font-bold text-white">Create Account</h2>
+            <p className="text-gray-400 mt-2">Join AfriLink Marketplace</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="flex space-x-2 bg-white/5 rounded-lg p-1 mb-4">
+              {['CONSUMER', 'VENDOR', 'AFFILIATE'].map(r => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setFormData({ ...formData, role: r })}
+                  className={`flex-1 py-2 rounded-md font-medium transition-all text-sm ${
+                    formData.role === r
+                      ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="text"
+              placeholder="Full Name"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <input
+              type="email"
+              placeholder="Email address"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <input
+              type="tel"
+              placeholder="Phone (+255...)"
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <input
+              type="password"
+              placeholder="Password"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center"
+            >
+              {loading ? <Loader className="w-5 h-5 animate-spin" /> : 'Create Account'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('landing')}
+              className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all"
+            >
+              Back to Home
+            </button>
+
+            <p className="text-center text-gray-400 text-sm">
+              Already have an account?{' '}
+              <button
+                type="button"
+                onClick={() => setView('login')}
+                className="text-amber-400 hover:text-amber-300"
+              >
+                Sign in here
+              </button>
+            </p>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Dashboard Component
+const Dashboard = ({ setView, showNotification }) => {
+  const { user, logout } = useAuth();
+  const [products, setProducts] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    loadDashboardData();
+  }, []);
+
+  const loadDashboardData = async () => {
+    try {
+      setLoading(true);
+      
+      if (user.role === 'VENDOR') {
+        const productsData = await api.products.getAll({ vendorId: user.id });
+        setProducts(productsData.products || []);
+      }
+
+      if (user.role === 'AFFILIATE') {
+        const statsData = await api.affiliate.getStats();
+        setStats(statsData.stats);
+      }
+
+      const ordersData = await api.orders.getAll();
+      setOrders(ordersData.orders || []);
+    } catch (error) {
+      showNotification(error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatCurrency = (amount) => `Tsh ${Number(amount).toLocaleString()}`;
+
+  const vendorStats = user.role === 'VENDOR' ? {
+    revenue: orders.reduce((sum, o) => sum + (o.transaction?.vendorShare || 0), 0),
+    sales: orders.length,
+    products: products.filter(p => p.status === 'APPROVED').length,
+    pending: products.filter(p => p.status === 'PENDING').length,
+  } : null;
+
+  return (
+    <div className="min-h-screen bg-slate-900">
+      <nav className="bg-slate-800 border-b border-slate-700">
+        <div className="px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center space-x-3">
+              <button onClick={() => setSidebarOpen(!sidebarOpen)} className="text-gray-400 hover:text-white">
+                <Menu className="w-6 h-6" />
+              </button>
+              <div className="w-8 h-8 bg-gradient-to-br from-amber-500 to-orange-600 rounded-lg flex items-center justify-center">
+                <ShoppingCart className="w-5 h-5 text-white" />
+              </div>
+              <span className="text-xl font-bold text-white">AfriLink</span>
+            </div>
+            <div className="flex items-center space-x-4">
+              <Bell className="w-6 h-6 text-gray-400 hover:text-white cursor-pointer" />
+              <div className="flex items-center space-x-3 px-4 py-2 bg-slate-700 rounded-lg">
+                <div>
+                  <div className="text-sm font-medium text-white">{user?.name}</div>
+                  <div className="text-xs text-gray-400 capitalize">{user?.role}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <div className="flex">
+        {sidebarOpen && (
+          <div className="w-64 bg-slate-800 min-h-screen border-r border-slate-700 p-4">
+            <nav className="space-y-2">
+              <button className="w-full flex items-center space-x-3 px-4 py-3 text-white bg-slate-700 rounded-lg">
+                <BarChart3 className="w-5 h-5" />
+                <span>Dashboard</span>
+              </button>
+              <button className="w-full flex items-center space-x-3 px-4 py-3 text-gray-400 hover:text-white hover:bg-slate-700 rounded-lg">
+                <Package className="w-5 h-5" />
+                <span>Products</span>
+              </button>
+              <button className="w-full flex items-center space-x-3 px-4 py-3 text-gray-400 hover:text-white hover:bg-slate-700 rounded-lg">
+                <Wallet className="w-5 h-5" />
+                <span>Wallet</span>
+              </button>
+              <button className="w-full flex items-center space-x-3 px-4 py-3 text-gray-400 hover:text-white hover:bg-slate-700 rounded-lg">
+                <Settings className="w-5 h-5" />
+                <span>Settings</span>
+              </button>
+              <button
+                onClick={() => {
+                  logout();
+                  setView('landing');
+                }}
+                className="w-full flex items-center space-x-3 px-4 py-3 text-red-400 hover:text-red-300 hover:bg-slate-700 rounded-lg mt-8"
+              >
+                <LogOut className="w-5 h-5" />
+                <span>Logout</span>
+              </button>
+            </nav>
+          </div>
+        )}
+
+        <div className="flex-1 p-8">
+          <div className="mb-8">
+            <h1 className="text-3xl font-bold text-white mb-2">Welcome back, {user?.name}!</h1>
+            <p className="text-gray-400">Here's your {user?.role?.toLowerCase()} dashboard overview</p>
+          </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader className="w-12 h-12 text-amber-500 animate-spin" />
+            </div>
+          ) : (
+            <>
+              {/* Stats Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                {user.role === 'VENDOR' && vendorStats && (
+                  <>
+                    <div className="bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl p-6 text-white">
+                      <DollarSign className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{formatCurrency(vendorStats.revenue)}</div>
+                      <div className="text-sm opacity-90">Total Revenue</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-blue-500 to-cyan-600 rounded-2xl p-6 text-white">
+                      <ShoppingCart className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{vendorStats.sales}</div>
+                      <div className="text-sm opacity-90">Total Sales</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-purple-500 to-pink-600 rounded-2xl p-6 text-white">
+                      <Package className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{vendorStats.products}</div>
+                      <div className="text-sm opacity-90">Active Products</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl p-6 text-white">
+                      <Eye className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{vendorStats.pending}</div>
+                      <div className="text-sm opacity-90">Pending Review</div>
+                    </div>
+                  </>
+                )}
+
+                {user.role === 'AFFILIATE' && stats && (
+                  <>
+                    <div className="bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl p-6 text-white">
+                      <DollarSign className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{formatCurrency(stats.totalCommission)}</div>
+                      <div className="text-sm opacity-90">Total Commission</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-blue-500 to-cyan-600 rounded-2xl p-6 text-white">
+                      <Eye className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{stats.clicks}</div>
+                      <div className="text-sm opacity-90">Total Clicks</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-purple-500 to-pink-600 rounded-2xl p-6 text-white">
+                      <CheckCircle className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{stats.conversions}</div>
+                      <div className="text-sm opacity-90">Conversions</div>
+                    </div>
+                    <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl p-6 text-white">
+                      <TrendingUp className="w-8 h-8 mb-4" />
+                      <div className="text-3xl font-bold mb-1">{stats.conversionRate}%</div>
+                      <div className="text-sm opacity-90">Conversion Rate</div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Products/Orders Section */}
+              {user.role === 'VENDOR' && (
+                <ProductsSection products={products} showNotification={showNotification} loadData={loadDashboardData} />
+              )}
+
+              {user.role === 'AFFILIATE' && (
+                <AffiliateSection showNotification={showNotification} />
+              )}
+
+              {/* Wallet */}
+              <div className="mt-6 bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl p-6 text-white">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <div className="text-sm opacity-90 mb-2">Available Balance</div>
+                    <div className="text-4xl font-bold mb-4">{formatCurrency(user?.walletBalance || 0)}</div>
+                    <button className="px-6 py-2 bg-white/20 backdrop-blur-sm rounded-lg font-semibold hover:bg-white/30 transition-all flex items-center space-x-2">
+                      <Download className="w-4 h-4" />
+                      <span>Withdraw</span>
+                    </button>
+                  </div>
+                  <Wallet className="w-16 h-16 opacity-30" />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Products Section for Vendors
+const ProductsSection = ({ products, showNotification, loadData }) => {
+  const [showAddModal, setShowAddModal] = useState(false);
+
+  return (
+    <>
+      <div className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden">
+        <div className="p-6 border-b border-slate-700 flex justify-between items-center">
+          <h2 className="text-xl font-bold text-white">Your Products</h2>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold flex items-center space-x-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Product</span>
+          </button>
+        </div>
+        <div className="p-6 space-y-4">
+          {products.length === 0 ? (
+            <div className="text-center py-12 text-gray-400">
+              <Package className="w-16 h-16 mx-auto mb-4 opacity-50" />
+              <p>No products yet. Create your first product!</p>
+            </div>
+          ) : (
+            products.map(product => (
+              <div key={product.id} className="flex items-center justify-between p-4 bg-slate-700/50 rounded-xl hover:bg-slate-700 transition-all">
+                <div className="flex items-center space-x-4">
+                  <img src={product.imageUrl} alt={product.title} className="w-16 h-16 rounded-lg object-cover" />
+                  <div>
+                    <div className="font-semibold text-white">{product.title}</div>
+                    <div className="text-sm text-gray-400">{product.category}</div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-bold text-white">Tsh {Number(product.price).toLocaleString()}</div>
+                  <div className="text-sm text-gray-400">{product.sales} sales</div>
+                </div>
+                <div>
+                  <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold ${
+                    product.status === 'APPROVED' ? 'bg-green-500/20 text-green-400' :
+                    product.status === 'PENDING' ? 'bg-yellow-500/20 text-yellow-400' :
+                    'bg-red-500/20 text-red-400'
+                  }`}>
+                    {product.status}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {showAddModal && (
+        <AddProductModal
+          onClose={() => setShowAddModal(false)}
+          onSuccess={() => {
+            setShowAddModal(false);
+            loadData();
+            showNotification('Product created successfully!');
+          }}
+          showNotification={showNotification}
+        />
+      )}
+    </>
+  );
+};
+
+// Add Product Modal
+const AddProductModal = ({ onClose, onSuccess, showNotification }) => {
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    price: '',
+    commissionPercent: '30',
+    category: 'Education',
+    imageUrl: ''
+  });
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+
+    try {
+      await api.products.create(formData);
+      onSuccess();
+    } catch (error) {
+      showNotification(error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-slate-800 rounded-2xl max-w-2xl w-full p-8" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-2xl font-bold text-white mb-6">Add New Product</h2>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <input
+            type="text"
+            placeholder="Product Title"
+            value={formData.title}
+            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
+            required
+          />
+
+          <textarea
+            placeholder="Product Description"
+            value={formData.description}
+            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500 h-24"
+            required
+          />
+
+          <div className="grid grid-cols-2 gap-4">
+            <input
+              type="number"
+              placeholder="Price (Tsh)"
+              value={formData.price}
+              onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+              className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
+              required
+            />
+
+            <input
+              type="number"
+              placeholder="Commission %"
+              value={formData.commissionPercent}
+              onChange={(e) => setFormData({ ...formData, commissionPercent: e.target.value })}
+              className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
+              required
+            />
+          </div>
+
+          <select
+            value={formData.category}
+            onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+            className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white focus:outline-none focus:border-amber-500"
+          >
+            <option>Education</option>
+            <option>Business</option>
+            <option>Marketing</option>
+            <option>Technology</option>
+            <option>Health</option>
+          </select>
+
+          <input
+            type="url"
+            placeholder="Image URL"
+            value={formData.imageUrl}
+            onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
+            className="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
+          />
+
+          <div className="flex space-x-4">
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex-1 py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center"
+            >
+              {loading ? <Loader className="w-5 h-5 animate-spin" /> : 'Create Product'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-3 bg-slate-700 text-white rounded-lg font-semibold hover:bg-slate-600 transition-all"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// Affiliate Section
+const AffiliateSection = ({ showNotification }) => {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadProducts();
+  }, []);
+
+  const loadProducts = async () => {
+    try {
+      const data = await api.products.getAll({ status: 'APPROVED' });
+      setProducts(data.products || []);
+    } catch (error) {
+      showNotification(error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGenerateLink = async (productId) => {
+    try {
+      const data = await api.affiliate.generateLink(productId);
+      navigator.clipboard.writeText(data.affiliateLink);
+      showNotification('Affiliate link copied to clipboard!');
+    } catch (error) {
+      showNotification(error.message, 'error');
+    }
+  };
+
+  return (
+    <div className="bg-slate-800 rounded-2xl border border-slate-700 p-6">
+      <h2 className="text-xl font-bold text-white mb-6">Products to Promote</h2>
+      {loading ? (
+        <div className="flex justify-center py-12">
+          <Loader className="w-8 h-8 text-amber-500 animate-spin" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {products.map(product => (
+            <div key={product.id} className="bg-slate-700/50 rounded-xl overflow-hidden border border-slate-600 hover:border-amber-500 transition-all">
+              <img src={product.imageUrl} alt={product.title} className="w-full h-32 object-cover" />
+              <div className="p-4">
+                <h3 className="font-bold text-white mb-2">{product.title}</h3>
+                <div className="flex justify-between items-center mb-3">
+                  <span className="text-lg font-bold text-white">Tsh {Number(product.price).toLocaleString()}</span>
+                  <span className="text-sm text-green-400 font-semibold">
+                    Earn Tsh {Number(product.price * product.commissionPercent / 100).toLocaleString()}
+                  </span>
+                </div>
+                <button
+                  onClick={() => handleGenerateLink(product.id)}
+                  className="w-full py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold flex items-center justify-center space-x-2"
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>Generate Link</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Marketplace Component
+const Marketplace = ({ setView, showNotification }) => {
+  const { user, logout } = useAuth();
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+
+  useEffect(() => {
+    loadProducts();
+  }, []);
+
+  const loadProducts = async () => {
+    try {
+      const data = await api.products.getAll({ status: 'APPROVED' });
+      setProducts(data.products || []);
+    } catch (error) {
+      showNotification(error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePurchase = async (product) => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const affiliateId = urlParams.get('ref');
+
+      const orderData = await api.orders.create({
+        productId: product.id,
+        affiliateId: affiliateId || null,
+        paymentMethod: 'M-Pesa'
+      });
+
+      // Simulate payment processing
+      await api.orders.processPayment({
+        orderId: orderData.order.id,
+        paymentReference: `MPESA${Date.now()}`
+      });
+
+      showNotification('Purchase successful!');
+      setSelectedProduct(null);
+    } catch (error) {
+      showNotification(error.message, 'error');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-900">
+      <nav className="bg-slate-800 border-b border-slate-700 sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center space-x-3">
+              <div className="w-8 h-8 bg-gradient-to-br from-amber-500 to-orange-600 rounded-lg flex items-center justify-center">
+                <ShoppingCart className="w-5 h-5 text-white" />
+              </div>
+              <span className="text-xl font-bold text-white">AfriLink</span>
+            </div>
+            
+            <div className="flex-1 max-w-xl mx-8">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Search products..."
+                  className="w-full pl-10 pr-4 py-2 bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-4">
+              <ShoppingCart className="w-6 h-6 text-gray-400 hover:text-white cursor-pointer" />
+              <div className="flex items-center space-x-2 px-4 py-2 bg-slate-700 rounded-lg">
+                <Users className="w-5 h-5 text-gray-400" />
+                <span className="text-sm font-medium text-white">{user?.name}</span>
+              </div>
+              <button
+                onClick={() => {
+                  logout();
+                  setView('landing');
+                }}
+                className="text-gray-400 hover:text-white"
+              >
+                <LogOut className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {loading ? (
+          <div className="flex justify-center py-20">
+            <Loader className="w-12 h-12 text-amber-500 animate-spin" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {products.map(product => (
+              <div
+                key={product.id}
+                className="bg-slate-800 rounded-2xl overflow-hidden border border-slate-700 hover:border-amber-500 transition-all cursor-pointer"
+                onClick={() => setSelectedProduct(product)}
+              >
+                <img src={product.imageUrl} alt={product.title} className="w-full h-48 object-cover" />
+                <div className="p-6">
+                  <div className="text-xs text-amber-400 font-semibold mb-2">{product.category}</div>
+                  <h3 className="text-lg font-bold text-white mb-2">{product.title}</h3>
+                  <p className="text-sm text-gray-400 mb-4 line-clamp-2">{product.description}</p>
+                  <div className="flex justify-between items-center mb-4">
+                    <span className="text-2xl font-bold text-white">Tsh {Number(product.price).toLocaleString()}</span>
+                    <span className="text-sm text-gray-400">{product.sales} sales</span>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedProduct(product);
+                    }}
+                    className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all flex items-center justify-center space-x-2"
+                  >
+                    <ShoppingCart className="w-4 h-4" />
+                    <span>Buy Now</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {selectedProduct && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setSelectedProduct(null)}>
+          <div className="bg-slate-800 rounded-2xl max-w-2xl w-full p-8" onClick={(e) => e.stopPropagation()}>
+            <img src={selectedProduct.imageUrl} alt={selectedProduct.title} className="w-full h-64 object-cover rounded-xl mb-6" />
+            <h2 className="text-3xl font-bold text-white mb-4">{selectedProduct.title}</h2>
+            <p className="text-gray-400 mb-6">{selectedProduct.description}</p>
+            <div className="text-4xl font-bold text-white mb-6">Tsh {Number(selectedProduct.price).toLocaleString()}</div>
+            <button
+              onClick={() => handlePurchase(selectedProduct)}
+              className="w-full py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-xl font-bold text-lg hover:shadow-2xl transition-all mb-3"
+            >
+              Buy Now - Tsh {Number(selectedProduct.price).toLocaleString()}
+            </button>
+            <button
+              onClick={() => setSelectedProduct(null)}
+              className="w-full py-3 bg-slate-700 text-white rounded-xl font-semibold hover:bg-slate-600 transition-all"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AfriLinkMarketplace;
