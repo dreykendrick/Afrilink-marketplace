@@ -16,6 +16,7 @@ model User {
   role          Role    @default(AFFILIATE)
   walletBalance Float   @default(0)
   verified      Boolean @default(false)
+  phoneVerified Boolean @default(false)
 
   // NEW VERIFICATION FIELDS
   verificationStatus String    @default("unverified")
@@ -23,6 +24,12 @@ model User {
   businessDocument   String?
   verificationNotes  String?
   verifiedAt         DateTime?
+
+  businessName    String?
+  country         String?
+  city            String?
+  profileImageUrl String?
+  aboutVendor     String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -38,6 +45,16 @@ enum Role {
   VENDOR
   AFFILIATE
   ADMIN
+}
+
+model PhoneVerification {
+  id        String   @id @default(uuid())
+  phone     String   @unique
+  code      String
+  expiresAt DateTime
+  verifiedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model Product {

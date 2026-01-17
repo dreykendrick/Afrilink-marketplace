@@ -37,6 +37,9 @@ const api = {
     login: (credentials) => api.request('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
     register: (userData) => api.request('/auth/register', { method: 'POST', body: JSON.stringify(userData) }),
     getMe: () => api.request('/auth/me'),
+    sendOtp: (payload) => api.request('/auth/otp/send', { method: 'POST', body: JSON.stringify(payload) }),
+    verifyOtp: (payload) => api.request('/auth/otp/verify', { method: 'POST', body: JSON.stringify(payload) }),
+    updateProfile: (payload) => api.request('/auth/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
   },
 
   // products
@@ -160,7 +163,10 @@ const AuthProvider = ({ children }) => {
 
 // Main App
 const AfriLinkMarketplace = () => {
-  const [view, setView] = useState('landing');
+  const [view, setView] = useState(() => (
+    localStorage.getItem('afrilink_onboarded') ? 'landing' : 'welcome'
+  ));
+  const [onboardingRole, setOnboardingRole] = useState(null);
   const [notification, setNotification] = useState(null);
 
   const showNotification = (message, type = 'success') => {
@@ -179,23 +185,34 @@ const AfriLinkMarketplace = () => {
             <span>{notification.message}</span>
           </div>
         )}
-        <AppContent view={view} setView={setView} showNotification={showNotification} />
+        <AppContent
+          view={view}
+          setView={setView}
+          showNotification={showNotification}
+          onboardingRole={onboardingRole}
+          setOnboardingRole={setOnboardingRole}
+        />
       </div>
     </AuthProvider>
   );
 };
 
 // App content router
-const AppContent = ({ view, setView, showNotification }) => {
+const AppContent = ({ view, setView, showNotification, onboardingRole, setOnboardingRole }) => {
   const { user, loading, isAuthenticated } = useAuth();
+  const needsVendorProfile = user?.role === 'VENDOR' && (!user.businessName || !user.country || !user.city || !user.profileImageUrl || !user.aboutVendor);
 
   useEffect(() => {
     if (!loading && isAuthenticated && user) {
-      if (view === 'landing' || view === 'login' || view === 'register') {
+      if (needsVendorProfile && view !== 'vendor-profile') {
+        setView('vendor-profile');
+        return;
+      }
+      if (['landing', 'login', 'register', 'welcome', 'role-selection', 'register-flow'].includes(view)) {
         setView('dashboard');
       }
     }
-  }, [isAuthenticated, loading, user, view, setView]);
+  }, [isAuthenticated, loading, user, view, setView, needsVendorProfile]);
 
   if (loading) {
     return (
@@ -205,13 +222,367 @@ const AppContent = ({ view, setView, showNotification }) => {
     );
   }
 
+  if (view === 'welcome') return <WelcomeScreen setView={setView} />;
+  if (view === 'role-selection') return <RoleSelectionScreen setView={setView} setOnboardingRole={setOnboardingRole} />;
+  if (view === 'register-flow') return <RegistrationFlow setView={setView} showNotification={showNotification} role={onboardingRole} setOnboardingRole={setOnboardingRole} />;
+  if (view === 'vendor-profile') return <VendorProfileSetup setView={setView} showNotification={showNotification} />;
   if (view === 'landing') return <LandingPage setView={setView} />;
   if (view === 'login') return <LoginPage setView={setView} showNotification={showNotification} />;
-  if (view === 'register') return <RegisterPage setView={setView} showNotification={showNotification} />;
+  if (view === 'register') return <RegisterPage setView={setView} />;
   if (view === 'dashboard') return <Dashboard setView={setView} showNotification={showNotification} />;
-  if (view === 'marketplace') return <PublicMarketplace setView={setView} showNotification={showNotification} />;
+  if (view === 'marketplace') return <PublicMarketplace setView={setView} showNotification={showNotification} setOnboardingRole={setOnboardingRole} />;
 
   return null;
+};
+
+const WelcomeScreen = ({ setView }) => (
+  <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4">
+    <div className="max-w-xl text-center bg-white/10 backdrop-blur-lg rounded-3xl p-10 border border-white/20 shadow-2xl transition-all duration-500">
+      <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl flex items-center justify-center mx-auto mb-6">
+        <ShoppingCart className="w-8 h-8 text-white" />
+      </div>
+      <h1 className="text-3xl md:text-4xl font-bold text-white mb-4">
+        Hi 👋 Welcome to AfriLink, Africa’s first homegrown affiliate marketplace.
+      </h1>
+      <p className="text-gray-300 mb-8 text-lg">Sell. Promote. Earn. powered by Africa.</p>
+      <button
+        onClick={() => {
+          localStorage.setItem('afrilink_onboarded', 'true');
+          setView('role-selection');
+        }}
+        className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-xl font-semibold hover:shadow-xl transition-all"
+      >
+        Continue
+      </button>
+    </div>
+  </div>
+);
+
+const RoleSelectionScreen = ({ setView, setOnboardingRole }) => (
+  <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4 py-12">
+    <div className="max-w-4xl w-full">
+      <div className="text-center mb-10">
+        <h2 className="text-3xl md:text-4xl font-bold text-white mb-3">Choose how you want to use AfriLink</h2>
+        <p className="text-gray-300">Pick a role to tailor your onboarding experience.</p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {[
+          { label: 'Join as Vendor', role: 'VENDOR', icon: Store, desc: 'Sell products and grow your brand.' },
+          { label: 'Join as Affiliate', role: 'AFFILIATE', icon: TrendingUp, desc: 'Promote products and earn commissions.' },
+          { label: 'Browse Marketplace', role: 'BROWSE', icon: ShoppingCart, desc: 'Explore products instantly.' }
+        ].map((option) => (
+          <button
+            key={option.label}
+            onClick={() => {
+              if (option.role === 'BROWSE') {
+                setView('marketplace');
+              } else {
+                setOnboardingRole(option.role);
+                setView('register-flow');
+              }
+            }}
+            className="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 hover:border-amber-400 transition-all text-left flex flex-col gap-4 hover:-translate-y-1"
+          >
+            <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center">
+              <option.icon className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <div className="text-xl font-bold text-white">{option.label}</div>
+              <p className="text-sm text-gray-300 mt-2">{option.desc}</p>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  </div>
+);
+
+const RegistrationFlow = ({ setView, showNotification, role, setOnboardingRole }) => {
+  const { register } = useAuth();
+  const [step, setStep] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    password: '',
+    phone: '',
+    role: role || 'AFFILIATE',
+  });
+
+  useEffect(() => {
+    if (role) {
+      setFormData((prev) => ({ ...prev, role }));
+    }
+  }, [role]);
+
+  const handleEmailStep = (e) => {
+    e.preventDefault();
+    if (!formData.email || !formData.password) {
+      return showNotification('Email and password are required', 'error');
+    }
+    setStep(2);
+  };
+
+  const handlePhoneStep = async (e) => {
+    e.preventDefault();
+    if (!formData.phone) {
+      return showNotification('Phone number is required', 'error');
+    }
+    setLoading(true);
+    try {
+      await api.auth.sendOtp({ phone: formData.phone });
+      setStep(3);
+      showNotification('OTP sent to your phone');
+    } catch (err) {
+      showNotification(err.message || 'Failed to send OTP', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOtpStep = async (e) => {
+    e.preventDefault();
+    if (!otp) {
+      return showNotification('Enter the OTP code', 'error');
+    }
+    setLoading(true);
+    try {
+      await api.auth.verifyOtp({ phone: formData.phone, code: otp });
+      const result = await register({
+        name: formData.name,
+        email: formData.email,
+        phone: formData.phone,
+        password: formData.password,
+        role: formData.role,
+      });
+      if (!result.success) {
+        throw new Error(result.message || 'Registration failed');
+      }
+      showNotification('Phone verified. Welcome aboard!');
+      const pendingProductId = localStorage.getItem('pendingAffiliateProductId');
+      if (formData.role === 'VENDOR') {
+        setView('vendor-profile');
+      } else if (pendingProductId) {
+        try {
+          const res = await api.affiliate.generateLink(pendingProductId);
+          const link = res.link || res.url || `http://example.com/product/${pendingProductId}?ref=demo`;
+          await navigator.clipboard.writeText(link);
+          showNotification('Affiliate link copied! Returning you to the product.');
+        } catch (err) {
+          showNotification('Account ready. Grab your affiliate link on the product card.', 'error');
+        }
+        localStorage.setItem('highlightProductId', pendingProductId);
+        localStorage.removeItem('pendingAffiliateProductId');
+        setView('marketplace');
+      } else {
+        setView('dashboard');
+      }
+    } catch (err) {
+      showNotification(err.message || 'Verification failed', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4 py-12">
+      <div className="max-w-md w-full bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mx-auto mb-4">
+            <Phone className="w-8 h-8 text-white" />
+          </div>
+          <h2 className="text-2xl font-bold text-white">Create your {formData.role.toLowerCase()} account</h2>
+          <p className="text-gray-300 text-sm mt-2">Step {step} of 3</p>
+        </div>
+
+        {step === 1 && (
+          <form onSubmit={handleEmailStep} className="space-y-4">
+            <input
+              type="text"
+              placeholder="Full name (optional)"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+            />
+            <input
+              type="email"
+              placeholder="Email address"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+            <input
+              type="password"
+              placeholder="Create password"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+            <button type="submit" className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold">
+              Continue
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardingRole(null);
+                setView('role-selection');
+              }}
+              className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all"
+            >
+              Back
+            </button>
+          </form>
+        )}
+
+        {step === 2 && (
+          <form onSubmit={handlePhoneStep} className="space-y-4">
+            <input
+              type="tel"
+              placeholder="Phone number (+255...)"
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+              required
+            />
+            <button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold disabled:opacity-50">
+              {loading ? <Loader className="w-5 h-5 animate-spin mx-auto" /> : 'Send OTP'}
+            </button>
+            <button type="button" onClick={() => setStep(1)} className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all">
+              Back
+            </button>
+          </form>
+        )}
+
+        {step === 3 && (
+          <form onSubmit={handleOtpStep} className="space-y-4">
+            <input
+              type="text"
+              placeholder="Enter OTP code"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value)}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500 tracking-widest text-center"
+              required
+            />
+            <button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold disabled:opacity-50">
+              {loading ? <Loader className="w-5 h-5 animate-spin mx-auto" /> : 'Verify & Create Account'}
+            </button>
+            <button type="button" onClick={() => setStep(2)} className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all">
+              Back
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const VendorProfileSetup = ({ setView, showNotification }) => {
+  const { user, updateUser } = useAuth();
+  const [loading, setLoading] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    businessName: user?.businessName || '',
+    country: user?.country || '',
+    city: user?.city || '',
+    profileImageUrl: user?.profileImageUrl || '',
+    aboutVendor: user?.aboutVendor || '',
+  });
+  const [logoFile, setLogoFile] = useState(null);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!profileForm.businessName || !profileForm.country || !profileForm.city || !profileForm.aboutVendor) {
+      return showNotification('Please complete all required fields', 'error');
+    }
+    setLoading(true);
+    try {
+      let imageUrl = profileForm.profileImageUrl;
+      if (logoFile) {
+        const uploadRes = await api.upload.image(logoFile);
+        imageUrl = uploadRes.imageUrl || uploadRes.url || '';
+      }
+      const res = await api.auth.updateProfile({ ...profileForm, profileImageUrl: imageUrl });
+      updateUser(res.user);
+      showNotification('Vendor profile updated');
+      setView('dashboard');
+    } catch (err) {
+      showNotification(err.message || 'Failed to update profile', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4 py-12">
+      <div className="max-w-xl w-full bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
+        <div className="text-center mb-6">
+          <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mx-auto mb-4">
+            <Store className="w-8 h-8 text-white" />
+          </div>
+          <h2 className="text-2xl font-bold text-white">Set up your vendor profile</h2>
+          <p className="text-gray-300 text-sm mt-2">This info appears on your public vendor page.</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <input
+            type="text"
+            placeholder="Business / Brand name"
+            value={profileForm.businessName}
+            onChange={(e) => setProfileForm({ ...profileForm, businessName: e.target.value })}
+            className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white"
+            required
+          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <input
+              type="text"
+              placeholder="Country"
+              value={profileForm.country}
+              onChange={(e) => setProfileForm({ ...profileForm, country: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white"
+              required
+            />
+            <input
+              type="text"
+              placeholder="City"
+              value={profileForm.city}
+              onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })}
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white"
+              required
+            />
+          </div>
+          <textarea
+            placeholder="About Vendor"
+            value={profileForm.aboutVendor}
+            onChange={(e) => setProfileForm({ ...profileForm, aboutVendor: e.target.value })}
+            className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white"
+            rows={4}
+            required
+          />
+          <div className="flex items-center gap-4">
+            <label className="px-4 py-2 bg-white/5 rounded-md cursor-pointer flex items-center space-x-2 text-white">
+              <Upload className="w-4 h-4" />
+              <span className="text-sm">Upload Logo</span>
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => setLogoFile(e.target.files?.[0] || null)} />
+            </label>
+            {profileForm.profileImageUrl && (
+              <img src={profileForm.profileImageUrl} alt="Vendor logo" className="w-16 h-16 rounded-lg object-cover" />
+            )}
+            {logoFile && <span className="text-sm text-gray-300">{logoFile.name}</span>}
+          </div>
+          <div className="flex justify-end gap-3">
+            <button type="button" onClick={() => setView('dashboard')} className="px-4 py-2 bg-white/5 rounded-md text-white">
+              Skip for now
+            </button>
+            <button type="submit" disabled={loading} className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-md">
+              {loading ? <Loader className="w-4 h-4 animate-spin" /> : 'Save Profile'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 };
 
 // Landing / other pages remain same-ish
@@ -233,7 +604,7 @@ const LandingPage = ({ setView }) => (
             <button onClick={() => setView('login')} className="px-6 py-2 bg-white/10 text-white rounded-lg font-semibold hover:bg-white/20 transition-all">
               Login
             </button>
-            <button onClick={() => setView('register')} className="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all">
+            <button onClick={() => setView('role-selection')} className="px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all">
               Get Started
             </button>
           </div>
@@ -253,7 +624,7 @@ const LandingPage = ({ setView }) => (
           Trusted platform with safe escrow payments. M-Pesa, Airtel Money & TigoPesa supported.
         </p>
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
-          <button onClick={() => setView('register')} className="px-8 py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-xl font-semibold hover:shadow-2xl transition-all flex items-center justify-center space-x-2">
+          <button onClick={() => setView('role-selection')} className="px-8 py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-xl font-semibold hover:shadow-2xl transition-all flex items-center justify-center space-x-2">
             <Package className="w-5 h-5" />
             <span>Start Selling</span>
           </button>
@@ -327,53 +698,16 @@ const LoginPage = ({ setView, showNotification }) => {
   );
 };
 
-const RegisterPage = ({ setView, showNotification }) => {
-  const { register } = useAuth();
-  const [formData, setFormData] = useState({ name: '', email: '', phone: '', password: '', role: 'VENDOR' });
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    const result = await register(formData);
-    setLoading(false);
-    if (result.success) {
-      showNotification('Registration successful!');
-      setTimeout(() => setView('dashboard'), 500);
-    } else {
-      showNotification(result.message, 'error');
-    }
-  };
+const RegisterPage = ({ setView }) => {
+  useEffect(() => {
+    setView('role-selection');
+  }, [setView]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4 py-8">
-      <div className="max-w-md w-full">
-        <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <ShoppingCart className="w-8 h-8 text-white" />
-            </div>
-            <h2 className="text-3xl font-bold text-white">Create Account</h2>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="flex space-x-2 bg-white/5 rounded-lg p-1 mb-4">
-              {['VENDOR', 'AFFILIATE'].map(r => (
-                <button key={r} type="button" onClick={() => setFormData({ ...formData, role: r })} className={`flex-1 py-2 rounded-md font-medium transition-all text-sm ${formData.role === r ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white' : 'text-gray-400 hover:text-white'}`}>
-                  {r}
-                </button>
-              ))}
-            </div>
-            <input type="text" placeholder="Full Name" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500" required />
-            <input type="email" placeholder="Email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500" required />
-            <input type="tel" placeholder="Phone (+255...)" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500" required />
-            <input type="password" placeholder="Password" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-amber-500" required />
-            <button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center">
-              {loading ? <Loader className="w-5 h-5 animate-spin" /> : 'Create Account'}
-            </button>
-            <button type="button" onClick={() => setView('landing')} className="w-full py-3 bg-white/5 text-white rounded-lg font-semibold hover:bg-white/10 transition-all">Back</button>
-          </form>
-        </div>
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center px-4">
+      <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20 text-center">
+        <h2 className="text-2xl font-bold text-white mb-3">Redirecting to onboarding...</h2>
+        <p className="text-gray-300">We now guide you through a secure role-based signup.</p>
       </div>
     </div>
   );
@@ -388,6 +722,7 @@ const Dashboard = ({ setView, showNotification }) => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [addForm, setAddForm] = useState({ title: '', category: '', description: '', price: '', imageFile: null, imagePreview: null });
   const [filterCategory, setFilterCategory] = useState('ALL');
+  const needsVendorProfile = user?.role === 'VENDOR' && (!user.businessName || !user.country || !user.city || !user.profileImageUrl || !user.aboutVendor);
 
   const formatCurrency = (amount) => `Tsh ${Number(amount).toLocaleString()}`;
 
@@ -556,6 +891,18 @@ const Dashboard = ({ setView, showNotification }) => {
             <div className="text-sm opacity-90">Total Sales</div>
           </div>
         </div>
+
+        {needsVendorProfile && (
+          <div className="bg-amber-500/10 border border-amber-400/30 rounded-2xl p-6 mb-6 text-white flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold">Complete your vendor profile</h3>
+              <p className="text-sm text-amber-100/80">Add your brand details to build trust and boost conversions.</p>
+            </div>
+            <button onClick={() => setView('vendor-profile')} className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold">
+              Finish setup
+            </button>
+          </div>
+        )}
 
         {/* vendor section */}
         {user.role === 'VENDOR' ? (
@@ -727,14 +1074,29 @@ const Dashboard = ({ setView, showNotification }) => {
 };
 
 // Public marketplace — with buy-now checkout modal and receipt generation
-const PublicMarketplace = ({ setView, showNotification }) => {
+const PublicMarketplace = ({ setView, showNotification, setOnboardingRole }) => {
+  const { isAuthenticated, user } = useAuth();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [checkoutProduct, setCheckoutProduct] = useState(null);
   const [checkoutForm, setCheckoutForm] = useState({ name: '', phone: '', location: '', deliveryMethod: 'DELIVERY' });
   const [receipt, setReceipt] = useState(null);
+  const [highlightProductId, setHighlightProductId] = useState(null);
 
   useEffect(() => { loadProducts(); }, []);
+
+  useEffect(() => {
+    const highlightId = localStorage.getItem('highlightProductId');
+    if (highlightId) {
+      setHighlightProductId(highlightId);
+      const timeout = setTimeout(() => {
+        localStorage.removeItem('highlightProductId');
+        setHighlightProductId(null);
+      }, 4000);
+      return () => clearTimeout(timeout);
+    }
+    return undefined;
+  }, []);
 
   const loadProducts = async () => {
     setLoading(true);
@@ -752,6 +1114,29 @@ const PublicMarketplace = ({ setView, showNotification }) => {
     setCheckoutProduct(product);
     setCheckoutForm({ name: '', phone: '', location: '', deliveryMethod: 'DELIVERY' });
     setReceipt(null);
+  };
+
+  const handleGrabLink = async (productId) => {
+    if (!isAuthenticated) {
+      localStorage.setItem('pendingAffiliateProductId', productId);
+      setOnboardingRole('AFFILIATE');
+      setView('register-flow');
+      showNotification('Create an affiliate account to grab links.');
+      return;
+    }
+    if (user.role !== 'AFFILIATE') {
+      showNotification('Affiliate access required to grab links.', 'error');
+      return;
+    }
+    try {
+      const res = await api.affiliate.generateLink(productId);
+      const link = res.link || res.url || `http://example.com/product/${productId}?ref=demo`;
+      await navigator.clipboard.writeText(link);
+      setHighlightProductId(productId);
+      showNotification('Affiliate link copied!');
+    } catch (err) {
+      showNotification('Failed to generate link', 'error');
+    }
   };
 
   const handleCheckout = async (e) => {
@@ -819,7 +1204,7 @@ const PublicMarketplace = ({ setView, showNotification }) => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {products.map(product => (
-              <div key={product.id} className="bg-slate-800 rounded-2xl overflow-hidden border border-slate-700 hover:border-amber-500 transition-all">
+              <div key={product.id} className={`bg-slate-800 rounded-2xl overflow-hidden border transition-all ${highlightProductId === product.id ? 'border-amber-400 shadow-lg shadow-amber-500/20' : 'border-slate-700 hover:border-amber-500'}`}>
                 <img src={product.imageUrl} alt={product.title} className="w-full h-48 object-cover" />
                 <div className="p-6">
                   <div className="flex justify-between items-start">
@@ -829,8 +1214,20 @@ const PublicMarketplace = ({ setView, showNotification }) => {
                     </div>
                     {product.isSponsored && <div className="ml-4 px-2 py-1 bg-amber-600 text-white rounded">Sponsored</div>}
                   </div>
-                  <div className="text-2xl font-bold text-amber-400 mb-4">Tsh {Number(product.price).toLocaleString()}</div>
-                  <button onClick={() => openCheckout(product)} className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg">Buy Now</button>
+                  <div className="flex items-center justify-between mt-4">
+                    <div className="text-2xl font-bold text-amber-400">Tsh {Number(product.price).toLocaleString()}</div>
+                    <div className="text-sm text-green-300 font-semibold">
+                      Earn: Tsh {Math.round(Number(product.price) * ((product.commissionPercent || 0) / 100)).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="mt-4 grid grid-cols-1 gap-3">
+                    <button onClick={() => handleGrabLink(product.id)} className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg font-semibold hover:shadow-lg">
+                      Grab Link
+                    </button>
+                    <button onClick={() => openCheckout(product)} className="w-full py-3 bg-white/10 text-white rounded-lg font-semibold hover:bg-white/20">
+                      Buy Now
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
