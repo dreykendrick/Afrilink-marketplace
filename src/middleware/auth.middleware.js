@@ -14,7 +14,21 @@ const protect = async (req, res, next) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const user = await prisma.user.findUnique({
       where: { id: decoded.id },
-      select: { id: true, name: true, email: true, phone: true, role: true, walletBalance: true, verified: true }
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        walletBalance: true,
+        verified: true,
+        phoneVerified: true,
+        businessName: true,
+        country: true,
+        city: true,
+        profileImageUrl: true,
+        aboutVendor: true,
+      }
     });
     if (!user) {
       return res.status(401).json({ success: false, message: 'User not found' });
